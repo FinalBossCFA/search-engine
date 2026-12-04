@@ -1,0 +1,51 @@
+name: Build APK
+
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Unpack newest zip
+        run: |
+          ZIP=""; BEST=0
+          for f in *.zip; do
+            [ -e "$f" ] || continue
+            t=$(git log -1 --format=%ct -- "$f"); t=${t:-0}
+            if [ "$t" -ge "$BEST" ]; then BEST=$t; ZIP="$f"; fi
+          done
+          if [ -n "$ZIP" ]; then echo "Using $ZIP"; rm -rf build-src; unzip -q -o "$ZIP" -d build-src; BASE=build-src; else BASE=.; fi
+          SETTINGS=$(find "$BASE" -path '*/.git' -prune -o -name settings.gradle.kts -print | head -n 1)
+          if [ -z "$SETTINGS" ]; then echo "No project zip found - upload project.zip first"; exit 1; fi
+          echo "ROOT=$(dirname "$SETTINGS")" >> "$GITHUB_ENV"
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.11.1'
+
+      - name: Build APK
+        run: gradle -p "$ROOT" assembleDebug --no-daemon --stacktrace
+
+      - name: Rename APK
+        run: cp "$ROOT"/app/build/outputs/apk/debug/app-debug.apk app.apk
+
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: build-${{ github.run_number }}
+          name: Build ${{ github.run_number }}
+          files: app.apk
+          make_latest: true
